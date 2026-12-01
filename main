@@ -1,0 +1,328 @@
+#1___________________________________
+from machine import Pin, PWM
+import time
+# Налаштування ШІМ (PWM) для основної LED (Kapitola 6.3)
+led_main = PWM(Pin(13))
+led_main.freq(1000)
+# Допоміжна LED (Kapitola 3.1)
+led_aux = Pin(12, Pin.OUT)
+
+# Кнопки з внутрішнім підтягуючим резистором PULL_UP (Kapitola 3.2)
+btn_up = Pin(27, Pin.IN, Pin.PULL_UP)
+btn_down = Pin(26, Pin.IN, Pin.PULL_UP)
+
+brightness = 50  # Початкова яскравість у відсотках (0 - 100%)
+last_blink = time.ticks_ms()
+aux_state = 0
+
+while True:
+    # Обробка натискання кнопок (активний рівень 0 при PULL_UP)
+    if btn_up.value() == 0:
+        brightness = min(100, brightness + 5)
+        time.sleep_ms(200)  # Оšetrenie zákmitov (антибрязкіт)
+        
+    if btn_down.value() == 0:
+        brightness = max(0, brightness - 5)
+        time.sleep_ms(200)
+
+    # Перерахунок відсотків у 10-бітне значення PWM (0 - 1023)
+    duty_val = int((brightness / 100) * 1023)
+    led_main.duty(duty_val)
+
+    # Логіка допоміжної LED
+    if brightness <= 25:
+        led_aux.on()  # Світить постійно при <= 25%
+    elif brightness < 50:
+        # Блимання кожні 300 мс (Kapitola 4.2 - ticks_ms)
+        if time.ticks_diff(time.ticks_ms(), last_blink) >= 300:
+            aux_state = not aux_state
+            led_aux.value(aux_state)
+            last_blink = time.ticks_ms()
+    else:
+        led_aux.off()  # Вимкнена при >= 50%
+
+    time.sleep_ms(10)
+
+#2________________________________________
+#potenciometr
+
+from machine import Pin, PWM, ADC
+import time
+
+# Налаштування ADC (Kapitola 8.2.2)
+pot = ADC(Pin(36))
+pot.atten(ADC.ATTN_11DB)  # Повний діапазон 0 - 3.3V
+
+# Налаштування LED
+led_main = PWM(Pin(13))
+led_main.freq(1000)
+led_aux = Pin(12, Pin.OUT)
+
+last_blink = time.ticks_ms()
+aux_state = 0
+
+while True:
+    # Зчитування 12-бітного значення (0 - 4095)
+    adc_val = pot.read()
+    brightness = (adc_val / 4095) * 100
+    
+    # Запис у PWM (0 - 1023)
+    led_main.duty(int((adc_val / 4095) * 1023))
+
+    # Перевірка порогів 75% та 90%
+    if brightness >= 90:
+        led_aux.on()
+    elif brightness > 75:
+        if time.ticks_diff(time.ticks_ms(), last_blink) >= 250:
+            aux_state = not aux_state
+            led_aux.value(aux_state)
+            last_blink = time.ticks_ms()
+    else:
+        led_aux.off()
+
+    time.sleep_ms(20)
+#3____________________________________________________________________
+#wolohost
+from machine import Pin, SoftI2C
+from ssd1306 import SSD1306_I2C
+import dht
+import time
+
+# Ініціалізація DHT11 (Kapitola 11.1)
+sensor = dht.DHT11(Pin(14))
+
+# Ініціалізація OLED дисплея (Kapitola 12.4)
+i2c = SoftI2C(scl=Pin(22), sda=Pin(21))
+oled = SSD1306_I2C(128, 64, i2c)
+
+LIMIT_HUM = 40
+
+while True:
+    try:
+        sensor.measure()
+        temp = sensor.temperature()
+        hum = sensor.humidity()
+
+        oled.fill(0)  # Очищення дисплея
+        oled.text('Teplota: {} C'.format(temp), 0, 0)
+        oled.text('Vlhkost: {} %'.format(hum), 0, 16)
+
+        # Перевірка перевищення ліміту 40% RH
+        if hum > LIMIT_HUM:
+            oled.text('UPOZORNENIE!', 0, 36)
+            oled.text('Vlhkost > 40%!', 0, 48)
+        else:
+            oled.text('Stav: OK', 0, 40)
+
+        oled.show()
+    except OSError as e:
+        oled.fill(0)
+        oled.text('Chyba senzora!', 0, 20)
+        oled.show()
+
+    time.sleep(2)  # Оновлення кожні 2 секунди
+
+#__________________________________________    
+#4 temprche and wet
+from machine import Pin, SoftI2C
+from ssd1306 import SSD1306_I2C
+import dht
+import time
+
+sensor = dht.DHT11(Pin(14))
+i2c = SoftI2C(scl=Pin(22), sda=Pin(21))
+oled = SSD1306_I2C(128, 64, i2c)
+
+LIMIT_TEMP = 25
+
+while True:
+    try:
+        sensor.measure()
+        temp = sensor.temperature()
+        hum = sensor.humidity()
+
+        oled.fill(0)
+        oled.text('Teplota: {} C'.format(temp), 0, 0)
+        oled.text('Vlhkost: {} %'.format(hum), 0, 16)
+
+        # Перевірка перевищення ліміту 25°C
+        if temp > LIMIT_TEMP:
+            oled.text('UPOZORNENIE!', 0, 36)
+            oled.text('Teplota > 25 C!', 0, 48)
+        else:
+            oled.text('Teplota OK', 0, 40)
+
+        oled.show()
+    except OSError:
+        oled.fill(0)
+        oled.text('Chyba citania!', 0, 20)
+        oled.show()
+
+    time.sleep(2)  # Оновлення кожні 2 секунди
+
+#__________________________________________
+#5 generator simbols
+
+from machine import Pin, DAC, ADC
+import math
+import time
+
+# Налаштування DAC на GPIO25 (Kapitola 8.3.1)
+dac = DAC(Pin(25))
+
+# Налаштування потенціометра для амплітуди
+pot = ADC(Pin(36))
+pot.atten(ADC.ATTN_11DB)
+
+# Кнопка перемикання типу сигналу
+btn = Pin(27, Pin.IN, Pin.PULL_UP)
+
+wave_type = 0  # 0 = Пилкоподібний, 1 = Синус, 2 = Прямокутний
+last_btn = 1
+step = 0
+
+# Попередньо розрахована таблиця синуса (64 точки) для швидкодії
+SAMPLES = 64
+sine_table = [int((math.sin(2 * math.pi * i / SAMPLES) + 1) * 127.5) for i in range(SAMPLES)]
+
+while True:
+    # Перевірка натискання кнопки (перемикання режиму)
+    curr_btn = btn.value()
+    if curr_btn == 0 and last_btn == 1:
+        wave_type = (wave_type + 1) % 3
+        print("Zmena priebehu na typ:", wave_type)
+        time.sleep_ms(200)
+    last_btn = curr_btn
+
+    # Зчитування коефіцієнта амплітуди (0.0 - 1.0)
+    amp = pot.read() / 4095.0
+
+    # Генерація значення (0 - 255)
+    if wave_type == 0:
+        # 1. Пилкоподібний сигнал (Príklad 8.6)
+        raw_val = int((step / SAMPLES) * 255)
+    elif wave_type == 1:
+        # 2. Синусоїдальний сигнал
+        raw_val = sine_table[step]
+    else:
+        # 3. Прямокутний сигнал (меандр)
+        raw_val = 255 if step < (SAMPLES // 2) else 0
+
+    # Застосування амплітуди і вивід на DAC
+    out_val = int(raw_val * amp)
+    dac.write(out_val)
+
+    step = (step + 1) % SAMPLES
+    time.sleep_us(200)
+
+#__________________________________________
+#6 napruha
+
+from machine import Pin, ADC
+import time
+
+# Налаштування ADC (Kapitola 8.2.2 - використовуємо точний метод read_uv)
+adc = ADC(Pin(36))
+adc.atten(ADC.ATTN_11DB)
+
+led = Pin(13, Pin.OUT)
+
+last_blink = time.ticks_ms()
+led_state = 0
+
+while True:
+    # Зчитування в мікровольтах та переведення у Вольти (Príklad 8.4)
+    voltage = adc.read_uv() / 1_000_000.0
+
+    if voltage > 2.5:
+        led.on()  # Світить постійно при > 2.5 V
+    elif voltage > 2.0:
+        # Блимає при > 2.0 V
+        if time.ticks_diff(time.ticks_ms(), last_blink) >= 250:
+            led_state = not led_state
+            led.value(led_state)
+            last_blink = time.ticks_ms()
+    else:
+        led.off()  # Вимкнена при <= 2.0 V
+
+    time.sleep_ms(20)
+
+#__________________________________________
+#7 napruha and display overview
+
+from machine import Pin, ADC, SoftI2C
+from ssd1306 import SSD1306_I2C
+import time
+
+adc = ADC(Pin(36))
+adc.atten(ADC.ATTN_11DB)
+
+i2c = SoftI2C(scl=Pin(22), sda=Pin(21))
+oled = SSD1306_I2C(128, 64, i2c)
+
+while True:
+    # Точне зчитування напруги у Вольтах (Príklad 8.4)
+    voltage = adc.read_uv() / 1_000_000.0
+
+    oled.fill(0)
+    oled.text('Meranie napatia:', 0, 0)
+    oled.text('U = {:.2f} V'.format(voltage), 0, 18)
+
+    # Попередження на дисплеї при перевищенні 2.5 V
+    if voltage > 2.5:
+        oled.text('POZOR!', 0, 38)
+        oled.text('Napatie > 2.5V!', 0, 50)
+
+    oled.show()
+    time.sleep_ms(200)
+
+#__________________________________________
+#8 woltmetr
+
+from machine import Pin, ADC, SoftI2C
+from ssd1306 import SSD1306_I2C
+import time
+
+adc = ADC(Pin(36))
+adc.atten(ADC.ATTN_11DB)
+
+i2c = SoftI2C(scl=Pin(22), sda=Pin(21))
+oled = SSD1306_I2C(128, 64, i2c)
+
+V_MIN = 0.15
+V_MAX = 3.15
+STEP = (V_MAX - V_MIN) / 5.0  # 0.60 V na jedno pásmo
+
+# Y-координати рядків на дисплеї (від нижнього до верхнього)
+row_y = [52, 43, 34, 25, 16]
+
+while True:
+    voltage = adc.read_uv() / 1_000_000.0
+
+    oled.fill(0)
+    # Відображення точного значення у Вольтах у верхній частині
+    oled.text('U = {:.2f} V'.format(voltage), 0, 0)
+
+    # Визначення активного діапазону (0 - 4)
+    if voltage < V_MIN:
+        active_band = -1  # Нижче 0.15 V
+    elif voltage >= V_MAX:
+        active_band = 4   # Максимум (5-й рядок)
+    else:
+        active_band = int((voltage - V_MIN) / STEP)
+
+    # Відображення 5 рядків (стовпчиковий індикатор знизу вгору)
+    for i in range(5):
+        v_start = V_MIN + i * STEP
+        v_end = v_start + STEP
+        label = '{:.2f}-{:.2f}V'.format(v_start, v_end)
+        
+        if i <= active_band:
+            # Активний діапазон позначаємо стрілкою або заповненням
+            oled.text('>' + label, 0, row_y[i])
+        else:
+            oled.text(' ' + label, 0, row_y[i])
+
+    oled.show()
+    time.sleep_ms(150)
+
